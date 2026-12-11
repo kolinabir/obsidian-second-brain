@@ -158,3 +158,71 @@ def test_a_header_with_only_a_date_is_not_copied(tmp_path: Path) -> None:
     assert _entries(vault, "2026-01-01") == "- created the vault\n"
     assert not (vault / "Logs" / "2026-01-02.md").exists()
     assert _entries(vault, "2026-01-03") == "- saved\n"
+
+
+def _preamble_vault(tmp_path: Path, preamble: str) -> tuple[Path, str]:
+    vault = _vault(tmp_path)
+    original = f"---\ntype: log\n---\n# Log\n\n{preamble}\n\n## [2026-01-05] save | Saved one note\n"
+    (vault / "log.md").write_text(original, encoding="utf-8")
+    return vault, original
+
+
+def test_undated_text_above_the_first_header_stops_the_run(tmp_path: Path) -> None:
+    """The text has no day to go to, and the pointer would replace the only copy."""
+    vault, original = _preamble_vault(tmp_path, "Undated note: UNIQUE-SENTINEL-PREAMBLE.")
+
+    result = _run(vault)
+
+    assert result.returncode == 1, "dropping undated text must not report success"
+    assert "UNIQUE-SENTINEL-PREAMBLE" in result.stderr
+    assert (vault / "log.md").read_text(encoding="utf-8") == original
+    assert not (vault / "Logs").exists(), "nothing should be written before the user resolves it"
+
+
+def test_undated_text_also_stops_a_dry_run(tmp_path: Path) -> None:
+    vault, original = _preamble_vault(tmp_path, "Undated note: UNIQUE-SENTINEL-PREAMBLE.")
+
+    result = _run(vault, "--dry-run")
+
+    assert result.returncode == 1
+    assert (vault / "log.md").read_text(encoding="utf-8") == original
+
+
+def test_frontmatter_and_a_lone_title_are_not_undated_text(tmp_path: Path) -> None:
+    """The pointer replaces both, so a log with only those above the first header migrates."""
+    vault = _vault(tmp_path)
+    (vault / "log.md").write_text(
+        "---\r\ntype: log\r\n---\r\n\r\n# Log\r\n\r\n## [2026-01-05] save | one\r\n", encoding="utf-8"
+    )
+
+    result = _run(vault)
+
+    assert result.returncode == 0, result.stderr
+    assert (vault / "Logs" / "2026-01-05.md").is_file()
+
+
+def test_the_ingest_batch_log_header_is_not_undated_text(tmp_path: Path) -> None:
+    """ingest_batch.py creates log.md with this header; it must not stop a migration."""
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+    from ingest_batch import log_header
+
+    vault = _vault(tmp_path)
+    (vault / "log.md").write_text(
+        log_header("2026-01-05") + "## [2026-01-05] save | one\n", encoding="utf-8"
+    )
+
+    result = _run(vault)
+
+    assert result.returncode == 0, result.stderr
+    assert (vault / "Logs" / "2026-01-05.md").is_file()
+
+
+def test_other_text_under_the_same_heading_still_stops(tmp_path: Path) -> None:
+    vault = _vault(tmp_path)
+    original = "## For future agent\n\nUNIQUE-SENTINEL-OWN-TEXT\n\n## [2026-01-05] save | one\n"
+    (vault / "log.md").write_text(original, encoding="utf-8")
+
+    result = _run(vault)
+
+    assert result.returncode == 1
+    assert (vault / "log.md").read_text(encoding="utf-8") == original
