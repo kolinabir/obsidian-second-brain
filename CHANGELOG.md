@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **`scripts/migrate_log.py` no longer drops text above the first dated header (#468).** `split_log()` only reads from each `## [YYYY-MM-DD]` header onward, so a line such as a note under the `# Log` title was in neither a `Logs/` file nor the new pointer: `log.md` was replaced and the run exited 0. The frontmatter, a leading `# ...` title and the `## For future agent` header that `scripts/ingest_batch.py` writes into a new `log.md` are still dropped, since the pointer replaces them. If anything else is left, the script prints it, leaves `log.md` untouched, writes nothing and exits 1, the way it already does for a skipped date. That includes `<!-- ingest-complete ... -->` markers above the first dated header, which were dropped silently before; add a `## [YYYY-MM-DD]` header above them and re-run. Five new tests in `tests/test_migrate_log.py`.
+
 ## [0.22.0] - 2026-12-11 - The Undo
 
 ### Added
