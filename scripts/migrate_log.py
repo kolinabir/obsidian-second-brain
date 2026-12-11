@@ -14,6 +14,12 @@ file that documents the new structure and ships the entry template.
 
 Idempotent: skips dates whose target file already exists. Prints a summary.
 
+Safety: text above the first dated header (other than the frontmatter and a
+leading `# ...` title) is user content with no date to file it under. If there
+is any, nothing is written: it is printed, log.md is left untouched and the run
+exits non-zero, so it can be moved by hand first. The header ingest_batch.py puts
+above its ingest-complete markers is the one exception.
+
 Safety: log.md is only replaced with the pointer when EVERY dated section was
 carried over. If any date was skipped because its target already existed, that
 section still lives only in log.md, so overwriting it would destroy the sole
@@ -34,6 +40,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from note_io import write_exact  # noqa: E402
 
 DATE_HEADER = re.compile(r"^##\s+\[?(\d{4}-\d{2}-\d{2})\]?([^\n]*)", re.MULTILINE)
+FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+TITLE_LINE = re.compile(r"\A\s*# [^\n]*(?:\n|\Z)")
+# The header scripts/ingest_batch.py log_header() writes into a new log.md. Keep
+# in step with it; the ingest-complete markers it leads into are not preamble.
+INGEST_HEADER = (
+    "## For future agent\n\n"
+    "Append-only vault operation history and ingestion progress."
+)
 TEMPLATE_HEADER = re.compile(r"^##\s+Template\s*$", re.MULTILINE)
 
 PER_DAY_FRONTMATTER = """---
@@ -128,6 +142,16 @@ def split_log(text: str) -> dict[str, str]:
     return {date: "\n\n".join(parts) for date, parts in sections.items()}
 
 
+def split_preamble(text: str) -> str:
+    """Return the undated text above the first date header, minus the frontmatter
+    and a leading `# ...` title (the pointer replaces both). Empty if nothing else."""
+    first = DATE_HEADER.search(text)
+    head = text[: first.start()] if first else text
+    head = FRONTMATTER.sub("", head, count=1)
+    head = TITLE_LINE.sub("", head, count=1).strip()
+    return head.removeprefix(INGEST_HEADER).strip()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     # --path is the convention across every other script; accept both so a
@@ -150,6 +174,19 @@ def main() -> int:
 
     if not sections:
         print("error: no `## [YYYY-MM-DD]` sections found in log.md - nothing to migrate", file=sys.stderr)
+        return 1
+
+    # Nothing dates this text, so it cannot go to a Logs/ file; replacing log.md
+    # would delete the only copy. Stop before writing anything.
+    preamble = split_preamble(text)
+    if preamble:
+        print(
+            "log.md has text above the first dated header that no per-day file can hold:\n\n"
+            f"{preamble}\n\n"
+            "log.md is unchanged and nothing was written. Move that text elsewhere\n"
+            "(or add a `## [YYYY-MM-DD]` header above it), then re-run.",
+            file=sys.stderr,
+        )
         return 1
 
     newest = max(sections.keys())
